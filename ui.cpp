@@ -149,7 +149,6 @@ int ContinuousSlider::mod_text(Vector2 cursor_pos)
 
     if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
-        std::cout << val_box.x << ", " << val_box.y << std::endl;
         if (CheckCollisionPointRec(cursor_pos, val_box))
         {
             box_captured = true;
