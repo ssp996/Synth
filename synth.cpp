@@ -10,6 +10,7 @@
 
 constexpr std::size_t MAX_HARMONICS = 256;
 constexpr std::size_t LFO_OCTAVES = 4;
+constexpr float LN_1000 = 6.907755f;
 
 std::atomic<bool> global_is_playing{false};
 
@@ -20,6 +21,15 @@ enum class ADSRState{
     SUSTAIN,
     RELEASE
 };
+
+enum class DragTarget{
+    NONE,
+    ATTACK_Y,
+    DECAY_Y,
+    ATTACK_X,
+    DECAY_X,
+    RELEASE_X
+};  
 
 struct iVec2{
     int x;
@@ -48,7 +58,8 @@ class Envelope
 
         float net_time;
 
-        float draw_scale = 600.0f;
+        float draw_scale = 350.0f;
+        float v_scale = 90.0f;
 
         float draw_attack_coeff;
         float draw_decay_coeff;
@@ -61,6 +72,9 @@ class Envelope
         float attack_end; 
         float decay_end;
         float release_end;
+
+        std::vector<Vector2> draw_points;
+        DragTarget active_drag = DragTarget::NONE;
 
         void calculate_coefficients()
         {
@@ -79,9 +93,11 @@ class Envelope
             scaled_decay_time = decay_time * draw_scale;
             scaled_release_time = release_time * draw_scale;
   
-            attack_end = (scaled_attack_time / 2.0f) * static_cast<float>(std::log(attack_target / 0.001)); 
-            decay_end = attack_end + (scaled_decay_time / 5.0f) * static_cast<float>(std::log((attack_target - decay_target) / 0.001));
-            release_end = decay_end + (scaled_release_time / 5.0f) * static_cast<float>(std::log(decay_target / 0.001));
+            
+
+            attack_end  = (scaled_attack_time  / 2.0f) * LN_1000;
+            decay_end   = attack_end + (scaled_decay_time   / 5.0f) * LN_1000;
+            release_end = decay_end  + (scaled_release_time / 5.0f) * LN_1000;
         }
 
     public:
@@ -103,6 +119,7 @@ class Envelope
             net_time = attack_time + decay_time + release_time;
 
             calculate_draw_coefficients();
+            calculate_draw_points();
         };
 
         float env_value;
@@ -127,7 +144,7 @@ class Envelope
             else if(state == ADSRState::ATTACK)
             {
                 env_value += (attack_target - env_value) * attack_coeff;
-                if (attack_target - env_value < 0.001f) 
+                if (attack_target - env_value < attack_target * 0.001f) 
                 {
                     env_value = attack_target;
                     state = ADSRState::DECAY;
@@ -136,10 +153,10 @@ class Envelope
             else if (state == ADSRState::DECAY)
             {
                 env_value += (decay_target - env_value) * decay_coeff;
-                if (std::abs(env_value - decay_target) < 0.001f)
+                if (std::abs(env_value - decay_target) < std::abs(attack_target - decay_target) * 0.001f)
                 {
                     env_value = decay_target;
-                    state = ADSRState::SUSTAIN;
+                    state = (decay_target <= 0.0f) ? ADSRState::IDLE : ADSRState::SUSTAIN;
                 }
             }
             else if (state == ADSRState::SUSTAIN)
@@ -150,7 +167,8 @@ class Envelope
             {
                 env_value -= env_value * release_coeff;
 
-                if (env_value <= 0.001f)
+                float release_floor = std::max(decay_target * 0.001f, 0.0001f);
+                if (env_value <= release_floor)
                 {
                     env_value = 0.0f;
                     state = ADSRState::IDLE;
@@ -192,21 +210,131 @@ class Envelope
             }
         }
 
-        void draw_envelope()
+        void calculate_draw_points()
         {
             float e;
 
-            std::vector<Vector2> points;
-
             for (int i = 0; i < draw_scale; i += 5)
             {
-                e = env_func(i, 90.0f);
+                e = env_func(i, v_scale);
+                
                 if (i + 25 < 375)
-                    points.push_back(Vector2{(float)(i + 25), (float)300 - e});
+                {
+                    draw_points.push_back(Vector2{(float)(i + 25), (float)300 - e});
+                }
+            }
+        }
+
+        void move_envelope_line(Vector2 mouse_pos)
+        {
+            float attack_target_line = 300.0f - v_scale * attack_target;
+            float decay_target_line  = 300.0f - v_scale * decay_target;
+            float attack_end_line = 25.0f + attack_end;
+            float decay_end_line = 25.0f + decay_end;
+            float release_end_line = 25.0f + release_end;
+
+            if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+            {
+                if (std::abs(mouse_pos.y - attack_target_line) < 5.0f)
+                {
+                    active_drag = DragTarget::ATTACK_Y;
+                }
+                else if (std::abs(mouse_pos.y - decay_target_line) < 5.0f)
+                {
+                    active_drag = DragTarget::DECAY_Y;
+                }
+                else if (std::abs(mouse_pos.x - attack_end_line) < 5.0f)
+                {
+                    active_drag = DragTarget::ATTACK_X;
+                }
+                else if (std::abs(mouse_pos.x - decay_end_line) < 5.0f)
+                {
+                    active_drag = DragTarget::DECAY_X;
+                }
+                else if (std::abs(mouse_pos.x - release_end_line) < 5.0f)
+                {
+                    active_drag = DragTarget::RELEASE_X;
+                }
+                
             }
 
-            DrawLineStrip(points.data(), points.size(), BLUE);
+            if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
+            {
+                active_drag = DragTarget::NONE;
+                return;
+            }
 
+            bool ctrl_held = IsKeyDown(KEY_LEFT_CONTROL);
+
+            if (active_drag == DragTarget::ATTACK_Y)
+            {
+                float new_y = std::clamp(mouse_pos.y, 300.0f - (1.2f * v_scale), decay_target_line - 1.0f);
+                attack_target = (300.0f - new_y) / v_scale;
+            }
+            else if (active_drag == DragTarget::DECAY_Y)
+            {
+                float new_y = std::clamp(mouse_pos.y, attack_target_line + 1.0f, 300.0f);
+                decay_target = (300.0f - new_y) / v_scale;
+            }
+            else if (active_drag == DragTarget::ATTACK_X)
+            {
+                if (ctrl_held)
+                {
+                    float new_x = std::clamp(mouse_pos.x, 26.0f, decay_end_line - 1.0f);
+                    attack_time = (2.0f * (new_x - 25.0f)) / (draw_scale * LN_1000);
+                    decay_time  = (5.0f * (decay_end_line - new_x)) / (draw_scale * LN_1000);
+                }
+                else 
+                {
+                    float tail_width = release_end_line - attack_end_line;
+                    float max_x = std::max(26.0f, 374.0f - tail_width);
+                    float new_x = std::clamp(mouse_pos.x, 26.0f, max_x);
+                    attack_time = (2.0f * (new_x - 25.0f)) / (draw_scale * LN_1000);
+                }
+            }
+            else if (active_drag == DragTarget::DECAY_X)
+            {
+                if (ctrl_held)
+                {
+                    float new_x = std::clamp(mouse_pos.x, attack_end_line + 1.0f, release_end_line - 1.0f);
+                    decay_time   = (5.0f * (new_x - attack_end_line)) / (draw_scale * LN_1000);
+                    release_time = (5.0f * (release_end_line - new_x)) / (draw_scale * LN_1000);
+                }
+                else 
+                {
+                    float release_width = release_end_line - decay_end_line;
+                    float max_x = std::max(attack_end_line + 1.0f, 374.0f - release_width);
+                    float new_x = std::clamp(mouse_pos.x, attack_end_line + 1.0f, max_x);
+                    decay_time = (5.0f * (new_x - attack_end_line)) / (draw_scale * LN_1000);
+                }
+                
+            }
+            else if (active_drag == DragTarget::RELEASE_X)
+            {
+                float new_x = std::clamp(mouse_pos.x, decay_end_line + 1.0f, 374.0f);
+                release_time = (5.0f * (new_x - decay_end_line)) / (draw_scale * LN_1000);
+            }
+
+            if (active_drag != DragTarget::NONE)
+            {
+                calculate_coefficients();
+                calculate_draw_coefficients();
+                draw_points.clear();
+                calculate_draw_points();
+            }
+        }
+
+
+        void draw_envelope()
+        {
+            DrawLineV({25, 300 - (v_scale * attack_target)}, {375, 300 - (v_scale * attack_target)}, WHITE);
+            DrawLineV({25, 300 - (v_scale * decay_target)}, {375, 300 - (v_scale * decay_target)}, WHITE);
+
+            DrawLineV({25 + (attack_end), 100}, {25 + (attack_end), 300}, WHITE);
+            DrawLineV({25 + (decay_end), 100}, {25 + (decay_end), 300}, WHITE);
+            DrawLineV({25 + (release_end), 100}, {25 + (release_end), 300}, WHITE);
+
+            DrawLineStrip(draw_points.data(), draw_points.size(), BLUE);
         }
 };
 
@@ -565,19 +693,23 @@ int main()
     LFO lfo(5.0f, 1.0f);
 
     
-    Note n(440.0f, e, lfo, 32);
+    Note n(40.0f, e, lfo, 256);
     Note n2(120.0f, e, lfo, 32);
     Note n3(140.0f, e, lfo, 32);
     Note n4(160.0f, e, lfo, 32);
     Note n5(180.0f, e, lfo, 32);
 
-
+    n.clear_wave();
     n2.set_square_wave();
     n3.set_sawtooth_wave();
     n4.set_triangle_wave();
     n5.clear_wave();
 
     ContinuousSlider s({100, 300}, {300, 300}, 120.0f, 500.0f);
+
+    Rectangle lfo_box = {.x = 50.0f, .y = 300.0f, .width = 30.0f, .height = 10.0f};
+    TextBox lfo_freq(lfo_box, 1.0f, 0.1f, 50.0f);
+    lfo_freq.update(lfo.frequency);
 
     std::vector<Note*> notes = {&n, &n2, &n3, &n4, &n5};
 
@@ -606,22 +738,31 @@ int main()
     {
         Vector2  mouse_pos = GetMousePosition();
         
-        n.is_playing.store(IsKeyDown(KEY_A));
-        n2.is_playing.store(IsKeyDown(KEY_S));
-        n3.is_playing.store(IsKeyDown(KEY_D));
-        n4.is_playing.store(IsKeyDown(KEY_F));
-        n5.is_playing.store(IsKeyDown(KEY_G));
+        handle_key(n, KEY_A);
+        handle_key(n2, KEY_S);
+        handle_key(n3, KEY_D);
+        handle_key(n4, KEY_F);
+        handle_key(n5, KEY_G);
+
+
+        int lfo_box_updated = lfo_freq.mod_text(mouse_pos); 
+        if (lfo_box_updated)
+        {
+            lfo_freq.update(n2.low_frequency_oscillator.frequency);
+        }
 
         int n2_slid = s.slide(mouse_pos);
         if (n2_slid)
             s.update(n2.base_frequency);
 
+        n.env.move_envelope_line(mouse_pos);
 
         BeginDrawing();
         ClearBackground(BLACK);
-        /* n.env->draw_envelope(); */
-        draw_envelopes(400, 50, S);
+        n.env.draw_envelope();
+        /* draw_envelopes(400, 50, S); */
         s.draw_slider();
+        lfo_freq.draw_textbox();
         
         EndDrawing();
     }

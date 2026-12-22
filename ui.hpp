@@ -179,3 +179,25 @@ class ContinuousSlider{
         int mod_text(Vector2 cursor_pos);
 };
 
+class TextBox
+{
+    private:
+        Rectangle val_box;
+        float initial_value;
+        std::string draw_value;
+        int font_size;
+        bool box_captured;
+        float start_value;
+        float end_value;
+
+    public:
+        TextBox(const Rectangle& rect, float init_value, float start_value, float end_value);
+        float curr_value;
+
+        int mod_text(Vector2 cursor_pos);
+        void update(std::atomic<float>& value);
+        void update(float& value);
+
+        void draw_textbox();
+};
+

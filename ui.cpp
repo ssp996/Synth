@@ -83,7 +83,6 @@ void ContinuousSlider::draw_slider()
 
     if (text_box_outline)
     {
-        
         DrawRectangleLines(val_pos.x-4, val_pos.y-2, 30, 14, WHITE);
     }
     DrawText(draw_value.c_str(), val_pos.x, val_pos.y, 7, WHITE);
@@ -211,4 +210,93 @@ int ContinuousSlider::mod_text(Vector2 cursor_pos)
         }
     }
     return modified;
-} 
+}
+
+TextBox::TextBox(const Rectangle& rect, float init_value, float start_val, float end_val) : val_box(rect), initial_value(init_value), start_value(start_val), end_value(end_val)
+{
+    curr_value = std::clamp(init_value, start_value, end_value);
+    font_size = (int)val_box.height;
+    box_captured = false;
+    draw_value = std::format("{:.2f}", curr_value);
+}
+
+int TextBox::mod_text(Vector2 cursor_pos)
+{
+    int modified = 0;
+    float old_value = curr_value;
+    
+    if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        if (CheckCollisionPointRec(cursor_pos, val_box))
+        {
+            box_captured = true;
+            draw_value = "";
+        }
+        else if (box_captured)
+        {
+            box_captured = false;
+            draw_value = std::format("{:.2f}", curr_value);
+        }
+    }
+
+    if (box_captured)
+    {
+        int key = GetCharPressed();
+
+        while(key > 0)
+        {
+            bool is_digit = (key >= '0' && key <= '9');
+            bool is_dot = (key == '.' && draw_value.find('.') == std::string::npos);
+            bool is_minus = (key == '-' && draw_value.empty());
+
+            if (is_digit || is_dot || is_minus)
+            {
+                draw_value.push_back(static_cast<char>(key));
+            }
+
+            key = GetCharPressed();     
+        }
+
+        if (IsKeyPressed(KEY_BACKSPACE) && !draw_value.empty())
+        {
+            draw_value.pop_back();
+        }
+
+        if (IsKeyPressed(KEY_ENTER))
+        {
+            try
+            {
+                float entered_value = std::stof(draw_value);
+                curr_value = std::clamp(entered_value, start_value, end_value);  
+                modified = 1;
+            }
+            catch (const std::exception& e)
+            {
+                std::cout << e.what() << std::endl;
+                curr_value = old_value;
+            }
+
+            draw_value = std::format("{:.2f}", curr_value);
+            box_captured = false;            
+        }
+    }
+
+    return modified;
+}
+
+void TextBox::update(std::atomic<float>& value)
+{
+    value.store(curr_value);
+}
+
+void TextBox::update(float& value)
+{
+    value = curr_value;
+}
+
+void TextBox::draw_textbox()
+{
+    DrawRectangleLines(val_box.x, val_box.y, val_box.width + 2, val_box.height + 2, WHITE);
+    DrawText(draw_value.c_str(), val_box.x + 1, val_box.y + 1, font_size, WHITE);
+}
+
