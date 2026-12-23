@@ -93,8 +93,6 @@ class Envelope
             scaled_decay_time = decay_time * draw_scale;
             scaled_release_time = release_time * draw_scale;
   
-            
-
             attack_end  = (scaled_attack_time  / 2.0f) * LN_1000;
             decay_end   = attack_end + (scaled_decay_time   / 5.0f) * LN_1000;
             release_end = decay_end  + (scaled_release_time / 5.0f) * LN_1000;
@@ -124,6 +122,8 @@ class Envelope
 
         float env_value;
         bool sustain_note;
+        bool allow_crossing = false;
+        bool active = true;
 
         float envelope_step(bool key_down)
         {
@@ -153,7 +153,8 @@ class Envelope
             else if (state == ADSRState::DECAY)
             {
                 env_value += (decay_target - env_value) * decay_coeff;
-                if (std::abs(env_value - decay_target) < std::abs(attack_target - decay_target) * 0.001f)
+                float decay_floor = std::max(std::abs(attack_target - decay_target) * 0.001f, 0.0001f);
+                if (std::abs(env_value - decay_target) < decay_floor)
                 {
                     env_value = decay_target;
                     state = (decay_target <= 0.0f) ? ADSRState::IDLE : ADSRState::SUSTAIN;
@@ -258,6 +259,9 @@ class Envelope
                 
             }
 
+            float top_limit    = 300.0f - (1.2f * v_scale);
+            float bottom_limit = 300.0f;
+
             if (!IsMouseButtonDown(MOUSE_BUTTON_LEFT))
             {
                 active_drag = DragTarget::NONE;
@@ -268,12 +272,14 @@ class Envelope
 
             if (active_drag == DragTarget::ATTACK_Y)
             {
-                float new_y = std::clamp(mouse_pos.y, 300.0f - (1.2f * v_scale), decay_target_line - 1.0f);
+                float max_y = allow_crossing ? bottom_limit : (decay_target_line - 1.0f);
+                float new_y = std::clamp(mouse_pos.y, top_limit, max_y);
                 attack_target = (300.0f - new_y) / v_scale;
             }
             else if (active_drag == DragTarget::DECAY_Y)
             {
-                float new_y = std::clamp(mouse_pos.y, attack_target_line + 1.0f, 300.0f);
+                float min_y = allow_crossing ? top_limit : (attack_target_line + 1.0f);
+                float new_y = std::clamp(mouse_pos.y, min_y, bottom_limit);
                 decay_target = (300.0f - new_y) / v_scale;
             }
             else if (active_drag == DragTarget::ATTACK_X)
@@ -354,7 +360,10 @@ struct LFO{
 class Note
 {
     public:
-        Note(float freq, const Envelope& e, const LFO& lfo, std::size_t harmonics) : env(e), low_frequency_oscillator(lfo), n_harmonics(harmonics)
+        Note(float freq, const Envelope& e, const LFO& lfo, std::size_t harmonics) : env(e), 
+        low_frequency_oscillator(lfo), 
+        n_harmonics(harmonics), 
+        pitch_env(1.0f, 1.0f, 0.01f, 0.1f, 0.1f, 48000.0)
         {
 
             base_frequency.store(freq);
@@ -370,14 +379,18 @@ class Note
             {
                 curr_amps[h].store(1.0f/((h + 1) * (h + 1)));
             }
+
+            
         }
         std::size_t n_harmonics;
         std::atomic<float>master_volume{0.2f};
         std::atomic<float> base_frequency;
         std::array<std::atomic<float>, MAX_HARMONICS> curr_amps{};
         std::array<double, MAX_HARMONICS> phase{};
+        std::atomic<float> pitch_env_depth{3.0f};
 
         Envelope env;
+        Envelope pitch_env;
         LFO low_frequency_oscillator;
 
         double lfo_phase = 0.0;
@@ -563,6 +576,7 @@ void data_callback2(ma_device* pDevice, void* pOutput, const void* pInput, ma_ui
         const float freq = note->base_frequency.load();
         const float vol = note->master_volume.load();
         const bool playing = note->is_playing.load();
+        const float pitch_env_depth = note->pitch_env_depth.load();
 
         std::array<float, MAX_HARMONICS> gain{};
         std::size_t active_harmonics = 0;
@@ -588,7 +602,7 @@ void data_callback2(ma_device* pDevice, void* pOutput, const void* pInput, ma_ui
 
         for (std::size_t h = 0; h < active_harmonics; h++) gain[h] *= norm;
 
-        const double phase_inc = two_pi * freq / sample_rate;
+        double phase_inc = two_pi * freq / sample_rate;
         double phase = note->const_phase;
 
         const float  base_cutoff = note->cutoff_frequency.load();
@@ -599,9 +613,12 @@ void data_callback2(ma_device* pDevice, void* pOutput, const void* pInput, ma_ui
 
         for (ma_uint32 i = 0; i < frameCount; i++)
         {
-            float env = note->env.envelope_step(playing);
+            float amp_env = note->env.envelope_step(playing);
+            float pitch_env = note->pitch_env.envelope_step(playing);
 
-            if (env > 0.0f)
+            bool pitch_env_active = note->pitch_env.active;
+
+            if (amp_env > 0.0f)
             {
                 const float lfo = (float)std::sin(lfo_phase);   
                 if (playing)
@@ -612,6 +629,14 @@ void data_callback2(ma_device* pDevice, void* pOutput, const void* pInput, ma_ui
                 else 
                 {
                     lfo_phase = 0.0;
+                }
+
+                double current_phase_inc;
+                if (pitch_env_active)
+                {
+                    float current_freq = freq * std::exp2(pitch_env * pitch_env_depth);
+                    current_phase_inc = two_pi * current_freq / sample_rate;
+                    phase_inc = current_phase_inc;
                 }
 
                 const double c2 = 2.0 * std::cos(phase);
@@ -627,7 +652,7 @@ void data_callback2(ma_device* pDevice, void* pOutput, const void* pInput, ma_ui
                     s_cur = s_next;
                 }
 
-                float s = (float)acc * vol * env; 
+                float s = (float)acc * vol * amp_env; 
 
                 float cutoff = base_cutoff * std::exp2(lfo * lfo_depth * LFO_OCTAVES);
                 cutoff = std::clamp(cutoff, 20.0f, (float)nyquist);
@@ -692,7 +717,6 @@ int main()
     //freq, amp
     LFO lfo(5.0f, 1.0f);
 
-    
     Note n(40.0f, e, lfo, 256);
     Note n2(120.0f, e, lfo, 32);
     Note n3(140.0f, e, lfo, 32);
@@ -700,6 +724,7 @@ int main()
     Note n5(180.0f, e, lfo, 32);
 
     n.clear_wave();
+    n.pitch_env.allow_crossing = true;
     n2.set_square_wave();
     n3.set_sawtooth_wave();
     n4.set_triangle_wave();
@@ -744,6 +769,8 @@ int main()
         handle_key(n4, KEY_F);
         handle_key(n5, KEY_G);
 
+        if (IsKeyPressed(KEY_SPACE)) n.pitch_env.active = !n.pitch_env.active;
+
 
         int lfo_box_updated = lfo_freq.mod_text(mouse_pos); 
         if (lfo_box_updated)
@@ -755,11 +782,13 @@ int main()
         if (n2_slid)
             s.update(n2.base_frequency);
 
-        n.env.move_envelope_line(mouse_pos);
+        n.pitch_env.move_envelope_line(mouse_pos);
+        /* n.env.move_envelope_line(mouse_pos); */
 
         BeginDrawing();
         ClearBackground(BLACK);
-        n.env.draw_envelope();
+        n.pitch_env.draw_envelope();
+        /* n.env.draw_envelope(); */
         /* draw_envelopes(400, 50, S); */
         s.draw_slider();
         lfo_freq.draw_textbox();
