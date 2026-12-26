@@ -300,3 +300,49 @@ void TextBox::draw_textbox()
     DrawText(draw_value.c_str(), val_box.x + 1, val_box.y + 1, font_size, WHITE);
 }
 
+Button::Button(const Rectangle& rect, bool initial_value, std::string title_val):
+box(rect),
+initial_state(initial_value),
+title(title_val)
+{
+    font_size = box.height / 5.0f;
+    indicator_width = box.width / 10.0f;
+
+    indicator_pos = {
+        (box.x + box.width/2.0f) - (indicator_width / 2.0f),
+        (box.y + box.height/2.0f) + (box.height/4.0f + (0.25f * indicator_width))
+    };
+}
+
+void Button::draw_button()
+{
+    int text_width = MeasureText(title.c_str(), font_size);
+
+    int text_x = static_cast<int>(box.x + (box.width - text_width) / 2.0f);
+    int text_y = static_cast<int>(box.y + (box.height * 0.35f) - (font_size / 2.0f));
+
+    DrawRectangleLines(box.x, box.y, box.width, box.height, WHITE);
+    DrawText(title.c_str(), text_x, text_y, font_size, WHITE);
+    DrawRectangleV({indicator_pos.x, indicator_pos.y}, {indicator_width, 0.25f * indicator_width}, (initial_state ? GREEN : RED));
+}
+
+int Button::click(Vector2 cursor_pos)
+{
+    if (CheckCollisionPointRec(cursor_pos, box) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        initial_state = !initial_state;
+        return 1;
+    }
+    return 0;
+}
+
+
+void Button::update(std::atomic<bool>& value)
+{
+    value.store(initial_state);
+}
+
+void Button::update(bool& value)
+{
+    value = initial_state;
+}

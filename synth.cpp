@@ -344,17 +344,18 @@ class Envelope
         }
 };
 
-struct LFO{
-    std::atomic<float> frequency;
-    std::atomic<float> amplitude;
+class LFO{
+    public:
+        std::atomic<float> frequency;
+        std::atomic<float> amplitude;
 
-    LFO(float freq = 1.0f, float amp = 0.0f)
-        : frequency(freq), amplitude(amp) {}
+        LFO(float freq = 1.0f, float amp = 0.0f)
+            : frequency(freq), amplitude(amp) {}
 
-    //copy constructor 
-    LFO(const LFO& other)
-        : frequency(other.frequency.load()),
-          amplitude(other.amplitude.load()) {}
+        //copy constructor 
+        LFO(const LFO& other)
+            : frequency(other.frequency.load()),
+            amplitude(other.amplitude.load()) {}
 };
 
 class Note
@@ -717,26 +718,18 @@ int main()
     //freq, amp
     LFO lfo(5.0f, 1.0f);
 
-    Note n(40.0f, e, lfo, 256);
-    Note n2(120.0f, e, lfo, 32);
-    Note n3(140.0f, e, lfo, 32);
-    Note n4(160.0f, e, lfo, 32);
-    Note n5(180.0f, e, lfo, 32);
+    Note n(120.0f, e, lfo, 256);
 
     n.clear_wave();
-    n.pitch_env.allow_crossing = true;
-    n2.set_square_wave();
-    n3.set_sawtooth_wave();
-    n4.set_triangle_wave();
-    n5.clear_wave();
 
-    ContinuousSlider s({100, 300}, {300, 300}, 120.0f, 500.0f);
+    Rectangle pitch_env_rectangle = {
+        200.0f, 200.0f, 50.0f, 50.0f
+    };
 
-    Rectangle lfo_box = {.x = 50.0f, .y = 300.0f, .width = 30.0f, .height = 10.0f};
-    TextBox lfo_freq(lfo_box, 1.0f, 0.1f, 50.0f);
-    lfo_freq.update(lfo.frequency);
+    Button pitch_env_button(pitch_env_rectangle, false, "pitch env");
+    pitch_env_button.update(n.pitch_env.active);
 
-    std::vector<Note*> notes = {&n, &n2, &n3, &n4, &n5};
+    std::vector<Note*> notes = {&n};
 
     Synth S(notes);
 
@@ -764,35 +757,19 @@ int main()
         Vector2  mouse_pos = GetMousePosition();
         
         handle_key(n, KEY_A);
-        handle_key(n2, KEY_S);
-        handle_key(n3, KEY_D);
-        handle_key(n4, KEY_F);
-        handle_key(n5, KEY_G);
 
-        if (IsKeyPressed(KEY_SPACE)) n.pitch_env.active = !n.pitch_env.active;
-
-
-        int lfo_box_updated = lfo_freq.mod_text(mouse_pos); 
-        if (lfo_box_updated)
+        int pitch_env_clicked = pitch_env_button.click(mouse_pos);
+        if (pitch_env_clicked)
         {
-            lfo_freq.update(n2.low_frequency_oscillator.frequency);
+            pitch_env_button.update(n.pitch_env.active);
         }
 
-        int n2_slid = s.slide(mouse_pos);
-        if (n2_slid)
-            s.update(n2.base_frequency);
-
-        n.pitch_env.move_envelope_line(mouse_pos);
-        /* n.env.move_envelope_line(mouse_pos); */
 
         BeginDrawing();
         ClearBackground(BLACK);
-        n.pitch_env.draw_envelope();
-        /* n.env.draw_envelope(); */
-        /* draw_envelopes(400, 50, S); */
-        s.draw_slider();
-        lfo_freq.draw_textbox();
-        
+
+        pitch_env_button.draw_button();
+
         EndDrawing();
     }
 

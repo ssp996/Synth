@@ -201,3 +201,21 @@ class TextBox
         void draw_textbox();
 };
 
+class Button
+{
+    private:
+        Rectangle box;
+        bool initial_state;
+        const std::string& title;
+        float font_size;
+        float indicator_width;
+        Vector2 indicator_pos;
+
+    public:
+        Button(const Rectangle& rect, bool initial_value, std::string title_val);
+        int click(Vector2 cursor_pos);
+        void draw_button();
+        void update(std::atomic<bool>& value);
+        void update(bool& value);
+};
+
