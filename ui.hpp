@@ -17,6 +17,12 @@ Vector2 operator*(const Vector2& a, const float& b);
 float mag(const Vector2& a);
 Vector2 normalize(const Vector2& v);
 
+enum class ClickResult {
+    NONE,
+    NORMAL,
+    CTRL
+};
+
 template <typename T>
 class Slider{
     private:
@@ -206,16 +212,23 @@ class Button
     private:
         Rectangle box;
         bool initial_state;
-        const std::string& title;
+        std::string title;
         float font_size;
         float indicator_width;
         Vector2 indicator_pos;
+        
+        using ctrl_click_handler = void (*)(void*);
+        
 
     public:
         Button(const Rectangle& rect, bool initial_value, std::string title_val);
-        int click(Vector2 cursor_pos);
+        bool no_indicator = false;
+        ctrl_click_handler on_ctrl_click = nullptr;
+        /* int click(Vector2 cursor_pos, void* ctrl_click_arg=nullptr); */
         void draw_button();
         void update(std::atomic<bool>& value);
         void update(bool& value);
+        void set(bool value);
+        ClickResult click(Vector2 cursor_pos);
 };
 

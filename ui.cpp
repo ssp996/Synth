@@ -76,14 +76,14 @@ void ContinuousSlider::draw_slider()
 
 
         std::string num = std::format("{}", i * 25);
-        DrawText(num.c_str(), div_positions[i].x + normal.x * 10, div_positions[i].y + normal.y * 10, 5, WHITE);
+        DrawText(num.c_str(), div_positions[i].x + normal.x * 10, div_positions[i].y + normal.y * 10, 4, WHITE);
 
         DrawLineV(div_start_pos, div_end_pos, LIGHTGRAY);
     }
 
     if (text_box_outline)
     {
-        DrawRectangleLines(val_pos.x-4, val_pos.y-2, 30, 14, WHITE);
+        DrawRectangleLines(val_pos.x-4, val_pos.y-2, 28, 14, WHITE);
     }
     DrawText(draw_value.c_str(), val_pos.x, val_pos.y, 7, WHITE);
 
@@ -215,7 +215,17 @@ int ContinuousSlider::mod_text(Vector2 cursor_pos)
 TextBox::TextBox(const Rectangle& rect, float init_value, float start_val, float end_val) : val_box(rect), initial_value(init_value), start_value(start_val), end_value(end_val)
 {
     curr_value = std::clamp(init_value, start_value, end_value);
-    font_size = (int)val_box.height;
+
+    int padding = 4;
+    int max_width = static_cast<int>(val_box.width) - padding;
+    int draw_font_size = static_cast<int>(val_box.height) - padding;
+
+    while (draw_font_size > 8 && MeasureText(draw_value.c_str(), draw_font_size) > max_width)
+    {
+        draw_font_size--;
+    }
+
+    font_size = draw_font_size;
     box_captured = false;
     draw_value = std::format("{:.2f}", curr_value);
 }
@@ -305,7 +315,7 @@ box(rect),
 initial_state(initial_value),
 title(title_val)
 {
-    font_size = box.height / 5.0f;
+    font_size = box.height / 8.0f;
     indicator_width = box.width / 10.0f;
 
     indicator_pos = {
@@ -316,24 +326,47 @@ title(title_val)
 
 void Button::draw_button()
 {
-    int text_width = MeasureText(title.c_str(), font_size);
+    int text_width = MeasureText(title.c_str(), (int)font_size);
 
     int text_x = static_cast<int>(box.x + (box.width - text_width) / 2.0f);
     int text_y = static_cast<int>(box.y + (box.height * 0.35f) - (font_size / 2.0f));
 
+
     DrawRectangleLines(box.x, box.y, box.width, box.height, WHITE);
+
+
     DrawText(title.c_str(), text_x, text_y, font_size, WHITE);
-    DrawRectangleV({indicator_pos.x, indicator_pos.y}, {indicator_width, 0.25f * indicator_width}, (initial_state ? GREEN : RED));
+    if (!no_indicator)
+        DrawRectangleV({indicator_pos.x, indicator_pos.y}, {indicator_width, 0.25f * indicator_width}, (initial_state ? GREEN : RED));
 }
 
-int Button::click(Vector2 cursor_pos)
+/* int Button::click(Vector2 cursor_pos, void* ctrl_click_arg)
 {
     if (CheckCollisionPointRec(cursor_pos, box) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
     {
+        if (on_ctrl_click != nullptr && IsKeyDown(KEY_LEFT_CONTROL))
+        {
+            on_ctrl_click(ctrl_click_arg);
+            return 1;
+        }
         initial_state = !initial_state;
         return 1;
     }
     return 0;
+} */
+
+ClickResult Button::click(Vector2 cursor_pos)
+{
+    if (CheckCollisionPointRec(cursor_pos, box) && IsMouseButtonPressed(MOUSE_BUTTON_LEFT))
+    {
+        if (IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL))
+        {
+            return ClickResult::CTRL; // Don't toggle active state on Ctrl-click
+        }
+        initial_state = !initial_state;
+        return ClickResult::NORMAL;
+    }
+    return ClickResult::NONE;
 }
 
 
@@ -345,4 +378,9 @@ void Button::update(std::atomic<bool>& value)
 void Button::update(bool& value)
 {
     value = initial_state;
+}
+
+void Button::set(bool value)
+{
+    initial_state = value;
 }
